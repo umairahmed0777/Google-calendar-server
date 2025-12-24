@@ -14,7 +14,7 @@ app.use(express.urlencoded({ extended: true }));
 
 // Routes
 app.get('/', (req, res) => {
-  res.json({ message: 'Google Calendar API Server is running!' });
+  res.json({ message: 'Google Calendar API Server is running!!!' });
 });
 
 app.get('/api/health', (req, res) => {
