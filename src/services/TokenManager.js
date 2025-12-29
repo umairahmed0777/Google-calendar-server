@@ -25,17 +25,38 @@ class TokenManager {
    */
   async getValidAccessToken(userId, provider = 'google') {
     try {
-      // Get token from database
-      const tokenRecord = await OAuthToken.findOne({
+      // Ensure userId is a string (UUIDs from Sequelize might be objects)
+      const userIdString = userId?.toString() || userId;
+      console.log(`🔍 Looking for tokens - userId: ${userIdString} (type: ${typeof userIdString}), provider: ${provider}`);
+      
+      // Get token from database - try both string and UUID format
+      let tokenRecord = await OAuthToken.findOne({
         where: {
-          userId,
+          userId: userIdString,
           provider,
         },
       });
 
+
       if (!tokenRecord) {
-        throw new Error(`No OAuth token found for user ${userId} with provider ${provider}`);
+        // Try to find all tokens for debugging
+        const allTokens = await OAuthToken.findAll({
+          where: { provider },
+          attributes: ['userId', 'id', 'createdAt'],
+        });
+        console.error(`❌ No OAuth token found for user ${userIdString} with provider ${provider}`);
+        console.log(`📊 Found ${allTokens.length} tokens for provider ${provider}:`, 
+          allTokens.map(t => ({ 
+            userId: t.userId, 
+            userIdType: typeof t.userId,
+            userIdString: t.userId?.toString(),
+            id: t.id 
+          }))
+        );
+        throw new Error(`No OAuth token found. Please sign in again.`);
       }
+      
+      console.log(`✅ Found token record for user ${userIdString}`);
 
       // Check if token is expired or will expire soon (within 5 minutes)
       const now = new Date();
@@ -45,18 +66,31 @@ class TokenManager {
       // If token is expired or will expire soon, refresh it
       if (!expiresAt || expiresAt <= fiveMinutesFromNow) {
         if (!tokenRecord.refreshToken) {
-          throw new Error('Token expired and no refresh token available');
+          console.error(`❌ Token expired and no refresh token available for user ${userIdString}`);
+          throw new Error('Token expired and no refresh token available. Please sign in again.');
         }
 
-        console.log(`🔄 Refreshing token for user ${userId}`);
-        const refreshedToken = await this.refreshAccessToken(tokenRecord.refreshToken);
-        
-        // Update token in database
-        await this.updateToken(userId, provider, refreshedToken);
-        
-        return refreshedToken.access_token;
+        console.log(`🔄 Refreshing token for user ${userIdString} (expiresAt: ${expiresAt}, now: ${now})`);
+        try {
+          const refreshedToken = await this.refreshAccessToken(tokenRecord.refreshToken);
+          
+          if (!refreshedToken || !refreshedToken.access_token) {
+            throw new Error('Refresh token returned invalid response');
+          }
+          
+          // Update token in database
+          await this.updateToken(userIdString, provider, refreshedToken);
+          
+          console.log(`✅ Token refreshed successfully for user ${userIdString}`);
+          return refreshedToken.access_token;
+        } catch (refreshError) {
+          console.error(`❌ Failed to refresh token for user ${userIdString}:`, refreshError);
+          console.error(`   Error details:`, refreshError.message);
+          throw new Error(`Failed to refresh token: ${refreshError.message}. Please sign in again.`);
+        }
       }
 
+      console.log(`✅ Using existing valid token for user ${userIdString} (expires: ${expiresAt})`);
       return tokenRecord.accessToken;
     } catch (error) {
       console.error('Error getting valid access token:', error);
@@ -92,6 +126,10 @@ class TokenManager {
    */
   async storeTokens(userId, provider, tokens) {
     try {
+      // Ensure userId is a string
+      const userIdString = userId?.toString() || userId;
+      console.log(`💾 Storing tokens - userId: ${userIdString} (type: ${typeof userIdString})`);
+      
       const expiresAt = tokens.expiry_date
         ? new Date(tokens.expiry_date)
         : tokens.expires_in
@@ -100,7 +138,7 @@ class TokenManager {
 
       // Find existing token record
       let tokenRecord = await OAuthToken.findOne({
-        where: { userId, provider },
+        where: { userId: userIdString, provider },
       });
 
       // Prepare token update data
@@ -122,14 +160,16 @@ class TokenManager {
         // Update existing record, preserving refresh_token if not provided
         Object.assign(tokenRecord, tokenData);
         await tokenRecord.save();
+        console.log(`✅ Updated existing token record for user ${userIdString}`);
       } else {
         // Create new record
         tokenRecord = await OAuthToken.create({
-          userId,
+          userId: userIdString,
           provider,
           ...tokenData,
           refreshToken: tokens.refresh_token || null,
         });
+        console.log(`✅ Created new token record for user ${userIdString}`);
       }
 
       return tokenRecord;
@@ -184,12 +224,34 @@ class TokenManager {
    * @returns {Promise<google.auth.OAuth2Client>} - Configured OAuth2 client
    */
   async getOAuth2Client(userId, provider = 'google') {
-    const accessToken = await this.getValidAccessToken(userId, provider);
+    const userIdString = userId?.toString() || userId;
     
-    this.oauth2Client.setCredentials({
-      access_token: accessToken,
+    // Get token record to access both access and refresh tokens
+    const tokenRecord = await OAuthToken.findOne({
+      where: {
+        userId: userIdString,
+        provider,
+      },
     });
 
+    if (!tokenRecord) {
+      throw new Error(`No OAuth token found. Please sign in again.`);
+    }
+
+    // Get valid access token (will refresh if needed)
+    const accessToken = await this.getValidAccessToken(userIdString, provider);
+    
+    // Get refresh token from database (needed for auto-refresh)
+    const refreshToken = tokenRecord.refreshToken;
+
+    // Set credentials with both access and refresh tokens
+    // This allows Google client to auto-refresh if access token expires
+    this.oauth2Client.setCredentials({
+      access_token: accessToken,
+      refresh_token: refreshToken || undefined,
+    });
+
+    console.log(`✅ OAuth2 client configured for user ${userIdString}`);
     return this.oauth2Client;
   }
 
