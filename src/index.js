@@ -2,6 +2,11 @@ import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import { google } from 'googleapis';
+import { Op } from 'sequelize';
+import { initializeDatabase } from './models/index.js';
+import { runMigrations } from './utils/runMigrations.js';
+import User from './models/User.js';
+import TokenManager from './services/TokenManager.js';
 
 dotenv.config();
 
@@ -20,9 +25,6 @@ const oauth2Client = new google.auth.OAuth2(
   GOOGLE_CLIENT_SECRET,
   REDIRECT_URI
 );
-
-// Temporary storage for user sessions (replace with database later)
-const userSessions = new Map();
 
 // Middleware
 app.use(cors({
@@ -61,7 +63,7 @@ app.get('/api/auth/google', (req, res) => {
 // Handle OAuth callback - exchange code for tokens
 app.post('/api/auth/google/callback', async (req, res) => {
   try {
-    const { code, userId } = req.body;
+    const { code, userId: providedUserId } = req.body;
 
     if (!code) {
       return res.status(400).json({ 
@@ -75,33 +77,67 @@ app.post('/api/auth/google/callback', async (req, res) => {
     
     oauth2Client.setCredentials(tokens);
 
-    // Get user info
+    // Get user info from Google
     const oauth2 = google.oauth2({ version: 'v2', auth: oauth2Client });
     const { data: userInfo } = await oauth2.userinfo.get();
 
-    // Store tokens (in memory for now - will be in database later)
-    // For now, use userId from request or generate one
-    const sessionUserId = userId || userInfo.id || `user_${Date.now()}`;
-    
-    userSessions.set(sessionUserId, {
-      userId: sessionUserId,
-      tokens,
-      userInfo: {
-        id: userInfo.id,
-        email: userInfo.email,
-        name: userInfo.name,
-        picture: userInfo.picture,
-      },
-      createdAt: new Date(),
-    });
+    // Find or create user in database
+    let user;
+    if (providedUserId) {
+      // If userId is provided, find existing user
+      user = await User.findByPk(providedUserId);
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          error: 'User not found',
+        });
+      }
+      // Update user info if needed
+      user.email = userInfo.email;
+      user.name = userInfo.name;
+      user.picture = userInfo.picture;
+      if (userInfo.id && !user.googleId) {
+        user.googleId = userInfo.id;
+      }
+      await user.save();
+    } else {
+      // Find user by email or Google ID, or create new one
+      user = await User.findOne({
+        where: {
+          [Op.or]: [
+            { email: userInfo.email },
+            { googleId: userInfo.id },
+          ],
+        },
+      });
+
+      if (!user) {
+        // Create new user
+        user = await User.create({
+          googleId: userInfo.id,
+          email: userInfo.email,
+          name: userInfo.name,
+          picture: userInfo.picture,
+        });
+      } else {
+        // Update existing user
+        user.googleId = userInfo.id;
+        user.name = userInfo.name;
+        user.picture = userInfo.picture;
+        await user.save();
+      }
+    }
+
+    // Store tokens in database using TokenManager
+    await TokenManager.storeTokens(user.id, 'google', tokens);
 
     res.json({
       success: true,
       user: {
-        id: sessionUserId,
-        email: userInfo.email,
-        name: userInfo.name,
-        picture: userInfo.picture,
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        picture: user.picture,
       },
     });
   } catch (error) {
@@ -114,13 +150,19 @@ app.post('/api/auth/google/callback', async (req, res) => {
 });
 
 // Sign out endpoint
-app.post('/api/auth/signout', (req, res) => {
+app.post('/api/auth/signout', async (req, res) => {
   try {
     const { userId } = req.body;
     
-    if (userId && userSessions.has(userId)) {
-      userSessions.delete(userId);
+    if (!userId) {
+      return res.status(400).json({
+        success: false,
+        error: 'User ID is required',
+      });
     }
+
+    // Delete tokens from database
+    await TokenManager.deleteTokens(userId, 'google');
 
     res.json({ success: true, message: 'Signed out successfully' });
   } catch (error) {
@@ -132,8 +174,26 @@ app.post('/api/auth/signout', (req, res) => {
   }
 });
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`🚀 Server is running on http://localhost:${PORT}`);
-});
+// Initialize database and start server
+const startServer = async () => {
+  try {
+    // Run migrations first
+    console.log('🔄 Running database migrations...');
+    await runMigrations();
+    
+    // Initialize database connection
+    await initializeDatabase();
+    
+    // Start server
+    app.listen(PORT, () => {
+      console.log(`🚀 Server is running on http://localhost:${PORT}`);
+      console.log(`📊 Database connected and ready`);
+    });
+  } catch (error) {
+    console.error('❌ Failed to start server:', error);
+    process.exit(1);
+  }
+};
+
+startServer();
 
