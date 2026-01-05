@@ -1,9 +1,5 @@
 import { CalendarError, CalendarValidationError } from '../errors.js';
 
-/**
- * Abstract base class for calendar implementations
- * All calendar providers must implement this interface
- */
 export default class BaseCalendar {
   constructor(userId, tokenManager) {
     if (this.constructor === BaseCalendar) {

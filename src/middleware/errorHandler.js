@@ -1,9 +1,6 @@
 import { CalendarError } from '../calendar/errors.js';
 
-/**
- * Error handling middleware
- * Provides consistent error responses across the API
- */
+
 export const errorHandler = (error, req, res, next) => {
   // Calendar-specific errors
   if (error instanceof CalendarError) {
