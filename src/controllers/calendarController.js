@@ -17,6 +17,11 @@ export default class CalendarController {
   static async createEvent(userId, provider, eventData) {
     try {
       console.log(`📅 Creating event for user: ${userId}, provider: ${provider}`);
+      console.log(`📋 Event data received:`, {
+        title: eventData.title,
+        hasRecurrence: !!eventData.recurrence,
+        recurrence: eventData.recurrence,
+      });
       const calendar = CalendarModule.create(userId, provider);
       const event = await calendar.addEvent(eventData);
       return {

@@ -44,6 +44,7 @@ export default CalendarModule;
 export { CalendarFactory };
 export { default as BaseCalendar } from './base/BaseCalendar.js';
 export { default as BaseEvent } from './base/BaseEvent.js';
+export { default as Recurrence } from './base/Recurrence.js';
 export { default as GoogleCalendar } from './providers/GoogleCalendar.js';
 export { default as OutlookCalendar } from './providers/OutlookCalendar.js';
 export * as CalendarErrors from './errors.js';
