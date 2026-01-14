@@ -7,6 +7,10 @@ import { initializeDatabase } from './models/index.js';
 import { runMigrations } from './utils/runMigrations.js';
 import User from './models/User.js';
 import TokenManager from './services/TokenManager.js';
+import CalendarController from './controllers/calendarController.js';
+import { CalendarError } from './calendar/errors.js';
+import { errorHandler, notFoundHandler, asyncHandler } from './middleware/errorHandler.js';
+import { validateEventData, validateUserId } from './middleware/validation.js';
 
 dotenv.config();
 
@@ -129,7 +133,11 @@ app.post('/api/auth/google/callback', async (req, res) => {
     }
 
     // Store tokens in database using TokenManager
-    await TokenManager.storeTokens(user.id, 'google', tokens);
+    // Ensure user.id is converted to string for consistency
+    const userIdString = user.id?.toString() || user.id;
+    console.log(`💾 Storing tokens for user: ${userIdString} (type: ${typeof userIdString}, raw: ${user.id})`);
+    await TokenManager.storeTokens(userIdString, 'google', tokens);
+    console.log(`✅ Tokens stored successfully for user: ${userIdString}`);
 
     res.json({
       success: true,
@@ -145,6 +153,44 @@ app.post('/api/auth/google/callback', async (req, res) => {
     res.status(500).json({
       success: false,
       error: error.message || 'Failed to authenticate with Google',
+    });
+  }
+});
+
+// Check authentication status
+app.get('/api/auth/check', async (req, res) => {
+  try {
+    const { userId } = req.query;
+    
+    if (!userId) {
+      return res.status(400).json({
+        success: false,
+        authenticated: false,
+        error: 'User ID is required',
+      });
+    }
+
+    const hasTokens = await TokenManager.hasValidTokens(userId, 'google');
+    
+    if (hasTokens) {
+      return res.json({
+        success: true,
+        authenticated: true,
+        message: 'User is authenticated',
+      });
+    } else {
+      return res.json({
+        success: false,
+        authenticated: false,
+        error: 'No valid tokens found. Please sign in again.',
+      });
+    }
+  } catch (error) {
+    console.error('Auth check error:', error);
+    return res.status(500).json({
+      success: false,
+      authenticated: false,
+      error: 'Failed to check authentication status',
     });
   }
 });
@@ -173,6 +219,101 @@ app.post('/api/auth/signout', async (req, res) => {
     });
   }
 });
+
+// Calendar Routes - Provider-agnostic
+// All routes use CalendarController which uses CalendarFactory
+
+// Create calendar event
+app.post('/api/calendar/events', 
+  validateUserId,
+  validateEventData,
+  asyncHandler(async (req, res) => {
+    const { userId, provider = 'google', ...eventData } = req.body;
+    console.log(`📝 POST /api/calendar/events - userId: ${userId}, provider: ${provider}`);
+    const result = await CalendarController.createEvent(userId, provider, eventData);
+    
+    if (result.success) {
+      return res.status(201).json(result);
+    } else {
+      console.log(`❌ Event creation failed: ${result.error}, code: ${result.code}`);
+      return res.status(result.statusCode || 500).json(result);
+    }
+  })
+);
+
+// Update calendar event
+app.put('/api/calendar/events/:eventId',
+  validateUserId,
+  asyncHandler(async (req, res) => {
+    const { eventId } = req.params;
+    const { userId, provider = 'google', ...eventData } = req.body;
+    const result = await CalendarController.updateEvent(userId, provider, eventId, eventData);
+    
+    if (result.success) {
+      return res.json(result);
+    } else {
+      return res.status(result.statusCode || 500).json(result);
+    }
+  })
+);
+
+// Delete calendar event
+app.delete('/api/calendar/events/:eventId',
+  validateUserId,
+  asyncHandler(async (req, res) => {
+    const { eventId } = req.params;
+    const { userId, provider = 'google' } = req.body;
+    const result = await CalendarController.deleteEvent(userId, provider, eventId);
+    
+    if (result.success) {
+      return res.json(result);
+    } else {
+      return res.status(result.statusCode || 500).json(result);
+    }
+  })
+);
+
+// Get calendar event by ID
+app.get('/api/calendar/events/:eventId',
+  validateUserId,
+  asyncHandler(async (req, res) => {
+    const { eventId } = req.params;
+    const { userId, provider = 'google' } = req.query;
+    const result = await CalendarController.getEvent(userId, provider, eventId);
+    
+    if (result.success) {
+      return res.json(result);
+    } else {
+      return res.status(result.statusCode || 500).json(result);
+    }
+  })
+);
+
+// List calendar events
+app.get('/api/calendar/events',
+  validateUserId,
+  asyncHandler(async (req, res) => {
+    const { userId, provider = 'google', startDate, endDate, maxResults } = req.query;
+    const options = {
+      startDate,
+      endDate,
+      maxResults: maxResults ? parseInt(maxResults, 10) : undefined,
+    };
+    const result = await CalendarController.listEvents(userId, provider, options);
+    
+    if (result.success) {
+      return res.json(result);
+    } else {
+      return res.status(result.statusCode || 500).json(result);
+    }
+  })
+);
+
+// 404 handler for undefined routes
+app.use(notFoundHandler);
+
+// Error handling middleware (must be last)
+app.use(errorHandler);
 
 // Initialize database and start server
 const startServer = async () => {
