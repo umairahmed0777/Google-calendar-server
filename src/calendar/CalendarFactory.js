@@ -1,10 +1,8 @@
 import GoogleCalendar from './providers/GoogleCalendar.js';
+import OutlookCalendar from './providers/OutlookCalendar.js';
 import { CalendarProviderError } from './errors.js';
 
-/**
- * Factory class for creating calendar instances
- * Extensible for future calendar providers (Outlook, Apple Calendar, etc.)
- */
+
 export default class CalendarFactory {
   /**
    * Create a calendar instance for the specified provider
@@ -33,15 +31,18 @@ export default class CalendarFactory {
       case 'google':
         return new GoogleCalendar(userId, tokenManager);
       
+      case 'outlook':
+      case 'teams':
+      case 'microsoft':
+        return new OutlookCalendar(userId, tokenManager);
+      
       // Future providers can be added here:
-      // case 'outlook':
-      //   return new OutlookCalendar(userId, tokenManager);
       // case 'apple':
       //   return new AppleCalendar(userId, tokenManager);
       
       default:
         throw new CalendarProviderError(
-          `Unsupported calendar provider: ${provider}. Supported providers: google`,
+          `Unsupported calendar provider: ${provider}. Supported providers: google, outlook, teams, microsoft`,
           provider
         );
     }
@@ -52,7 +53,7 @@ export default class CalendarFactory {
    * @returns {Array<string>} - Array of supported provider names
    */
   static getSupportedProviders() {
-    return ['google'];
+    return ['google', 'outlook', 'teams', 'microsoft'];
   }
 
   /**

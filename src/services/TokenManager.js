@@ -6,6 +6,8 @@ dotenv.config();
 
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
 const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
+const MICROSOFT_CLIENT_ID = process.env.MICROSOFT_CLIENT_ID;
+const MICROSOFT_CLIENT_SECRET = process.env.MICROSOFT_CLIENT_SECRET;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
 
 class TokenManager {
@@ -72,7 +74,7 @@ class TokenManager {
 
         console.log(`🔄 Refreshing token for user ${userIdString} (expiresAt: ${expiresAt}, now: ${now})`);
         try {
-          const refreshedToken = await this.refreshAccessToken(tokenRecord.refreshToken);
+          const refreshedToken = await this.refreshAccessToken(tokenRecord.refreshToken, provider);
           
           if (!refreshedToken || !refreshedToken.access_token) {
             throw new Error('Refresh token returned invalid response');
@@ -101,19 +103,78 @@ class TokenManager {
   /**
    * Refresh an access token using refresh token
    * @param {string} refreshToken - Refresh token
+   * @param {string} provider - OAuth provider ('google' or 'outlook')
    * @returns {Promise<Object>} - New token object
    */
-  async refreshAccessToken(refreshToken) {
+  async refreshAccessToken(refreshToken, provider = 'google') {
     try {
-      this.oauth2Client.setCredentials({
-        refresh_token: refreshToken,
-      });
+      if (provider === 'google' || provider === 'microsoft' || provider === 'outlook' || provider === 'teams') {
+        // Handle Microsoft/Outlook token refresh
+        if (provider === 'microsoft' || provider === 'outlook' || provider === 'teams') {
+          return await this._refreshMicrosoftToken(refreshToken);
+        }
+        
+        // Handle Google token refresh
+        this.oauth2Client.setCredentials({
+          refresh_token: refreshToken,
+        });
 
-      const { credentials } = await this.oauth2Client.refreshAccessToken();
-      return credentials;
+        const { credentials } = await this.oauth2Client.refreshAccessToken();
+        return credentials;
+      } else {
+        throw new Error(`Unsupported provider for token refresh: ${provider}`);
+      }
     } catch (error) {
       console.error('Error refreshing access token:', error);
       throw new Error(`Failed to refresh access token: ${error.message}`);
+    }
+  }
+
+  /**
+   * Refresh Microsoft/Outlook access token
+   * @param {string} refreshToken - Microsoft refresh token
+   * @returns {Promise<Object>} - New token object
+   * @private
+   */
+  async _refreshMicrosoftToken(refreshToken) {
+    try {
+      const tokenUrl = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+      
+      const params = new URLSearchParams({
+        client_id: MICROSOFT_CLIENT_ID,
+        client_secret: MICROSOFT_CLIENT_SECRET,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+        scope: 'https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/User.Read offline_access',
+      });
+
+      const response = await fetch(tokenUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`Microsoft token refresh failed: ${response.status} ${errorText}`);
+      }
+
+      const data = await response.json();
+      
+      // Convert Microsoft token format to standard format
+      return {
+        access_token: data.access_token,
+        refresh_token: data.refresh_token || refreshToken, // Use existing if not provided
+        expires_in: data.expires_in,
+        token_type: data.token_type || 'Bearer',
+        scope: data.scope,
+        expiry_date: data.expires_in ? Date.now() + (data.expires_in * 1000) : null,
+      };
+    } catch (error) {
+      console.error('Error refreshing Microsoft token:', error);
+      throw error;
     }
   }
 

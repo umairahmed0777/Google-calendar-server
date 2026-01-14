@@ -1,6 +1,3 @@
-/**
- * Validation middleware for calendar events
- */
 
 export const validateEventData = (req, res, next) => {
   const { title, start, end } = req.body;

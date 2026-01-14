@@ -22,7 +22,7 @@ const OAuthToken = sequelize.define('OAuthToken', {
     allowNull: false,
     defaultValue: 'google',
     validate: {
-      isIn: [['google', 'outlook', 'apple']], // Extensible for future providers
+      isIn: [['google', 'outlook', 'teams', 'microsoft', 'apple']], // Extensible for future providers
     },
   },
   accessToken: {
