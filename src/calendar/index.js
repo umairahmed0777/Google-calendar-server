@@ -1,9 +1,4 @@
 /**
- * Calendar Module - Plug-and-Play Calendar Integration
- * 
- * This module provides a provider-agnostic interface for calendar operations.
- * Simply provide credentials, userId, and it works out of the box.
- * 
  * Usage:
  *   import CalendarModule from './calendar/index.js';
  *   const calendar = CalendarModule.create(userId, 'google');
@@ -14,10 +9,7 @@ import CalendarFactory from './CalendarFactory.js';
 import TokenManager from '../services/TokenManager.js';
 import * as CalendarErrors from './errors.js';
 
-/**
- * Main Calendar Module
- * Provides a simple, plug-and-play interface for calendar operations
- */
+
 class CalendarModule {
   /**
    * Create a calendar instance for a user
@@ -48,10 +40,11 @@ class CalendarModule {
   }
 }
 
-// Export everything
 export default CalendarModule;
 export { CalendarFactory };
 export { default as BaseCalendar } from './base/BaseCalendar.js';
+export { default as BaseEvent } from './base/BaseEvent.js';
 export { default as GoogleCalendar } from './providers/GoogleCalendar.js';
+export { default as OutlookCalendar } from './providers/OutlookCalendar.js';
 export * as CalendarErrors from './errors.js';
 

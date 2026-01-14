@@ -1,6 +1,3 @@
-/**
- * Custom error classes for calendar operations
- */
 
 export class CalendarError extends Error {
   constructor(message, code = 'CALENDAR_ERROR', statusCode = 500) {

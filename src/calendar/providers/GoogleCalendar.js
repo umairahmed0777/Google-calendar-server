@@ -1,5 +1,6 @@
 import { google } from 'googleapis';
 import BaseCalendar from '../base/BaseCalendar.js';
+import BaseEvent from '../base/BaseEvent.js';
 import {
   CalendarError,
   CalendarAuthenticationError,
@@ -8,15 +9,12 @@ import {
   CalendarProviderError,
 } from '../errors.js';
 
-/**
- * Google Calendar implementation
- * Handles all Google Calendar-specific operations
- */
+
 export default class GoogleCalendar extends BaseCalendar {
   constructor(userId, tokenManager) {
     super(userId, tokenManager);
     this.provider = 'google';
-    this.calendarId = 'primary'; // Default to primary calendar
+    this.calendarId = 'primary'; 
   }
 
   /**
@@ -306,23 +304,70 @@ export default class GoogleCalendar extends BaseCalendar {
   }
 
   /**
-   * Format Google Calendar event to standard format
+   * Convert Google Calendar event format to BaseEvent
    * @param {Object} googleEvent - Google Calendar event object
-   * @returns {Object} - Formatted event object
+   * @returns {BaseEvent} - Normalized BaseEvent instance
    * @private
    */
-  _formatEvent(googleEvent) {
-    return {
+  _convertFromGoogleFormat(googleEvent) {
+    const eventData = {
       id: googleEvent.id,
       title: googleEvent.summary || '',
       description: googleEvent.description || '',
-      start: googleEvent.start?.dateTime || googleEvent.start?.date,
-      end: googleEvent.end?.dateTime || googleEvent.end?.date,
       location: googleEvent.location || '',
       attendees: (googleEvent.attendees || []).map(a => a.email),
-      created: googleEvent.created,
-      updated: googleEvent.updated,
-      htmlLink: googleEvent.htmlLink,
+      created: googleEvent.created || null,
+      updated: googleEvent.updated || null,
+      htmlLink: googleEvent.htmlLink || null,
+    };
+
+    // Handle date/time fields
+    if (googleEvent.start?.dateTime) {
+      eventData.start = new Date(googleEvent.start.dateTime);
+      eventData.allDay = false;
+      eventData.timeZone = googleEvent.start.timeZone || null;
+    } else if (googleEvent.start?.date) {
+      // All-day event
+      eventData.start = new Date(googleEvent.start.date);
+      eventData.allDay = true;
+      eventData.timeZone = googleEvent.start.timeZone || null;
+    }
+
+    if (googleEvent.end?.dateTime) {
+      eventData.end = new Date(googleEvent.end.dateTime);
+    } else if (googleEvent.end?.date) {
+      eventData.end = new Date(googleEvent.end.date);
+    }
+
+    // Handle recurrence
+    if (googleEvent.recurrence) {
+      eventData.recurrence = googleEvent.recurrence;
+    }
+
+    // Handle reminders
+    if (googleEvent.reminders) {
+      eventData.reminders = googleEvent.reminders;
+    }
+
+    // Handle color
+    if (googleEvent.colorId) {
+      eventData.color = googleEvent.colorId;
+    }
+
+    return BaseEvent.fromRaw(eventData);
+  }
+
+  /**
+   * Format Google Calendar event to standard format
+   * @param {Object} googleEvent - Google Calendar event object
+   * @returns {Object} - Formatted event object (normalized via BaseEvent)
+   * @private
+   */
+  _formatEvent(googleEvent) {
+    // Convert to BaseEvent first, then to JSON for consistent format
+    const baseEvent = this._convertFromGoogleFormat(googleEvent);
+    return {
+      ...baseEvent.toJSON(),
       provider: this.provider,
     };
   }

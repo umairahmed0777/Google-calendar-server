@@ -23,6 +23,11 @@ const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
 const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
 const REDIRECT_URI = `${FRONTEND_URL}`; // Google will redirect to frontend with code
 
+// Microsoft OAuth configuration
+const MICROSOFT_CLIENT_ID = process.env.MICROSOFT_CLIENT_ID;
+const MICROSOFT_CLIENT_SECRET = process.env.MICROSOFT_CLIENT_SECRET;
+const MICROSOFT_REDIRECT_URI = `${FRONTEND_URL}`; // Microsoft will redirect to frontend with code
+
 // Initialize OAuth2 client
 const oauth2Client = new google.auth.OAuth2(
   GOOGLE_CLIENT_ID,
@@ -170,7 +175,8 @@ app.get('/api/auth/check', async (req, res) => {
       });
     }
 
-    const hasTokens = await TokenManager.hasValidTokens(userId, 'google');
+    const provider = req.query.provider || 'google';
+    const hasTokens = await TokenManager.hasValidTokens(userId, provider);
     
     if (hasTokens) {
       return res.json({
@@ -191,6 +197,214 @@ app.get('/api/auth/check', async (req, res) => {
       success: false,
       authenticated: false,
       error: 'Failed to check authentication status',
+    });
+  }
+});
+
+// Get Microsoft OAuth authorization URL
+app.get('/api/auth/microsoft', (req, res) => {
+  try {
+    if (!MICROSOFT_CLIENT_ID) {
+      return res.status(500).json({
+        success: false,
+        error: 'Microsoft OAuth is not configured. Please set MICROSOFT_CLIENT_ID in environment variables.',
+      });
+    }
+
+    const scopes = [
+      'https://graph.microsoft.com/Calendars.ReadWrite',
+      'https://graph.microsoft.com/User.Read',
+      'offline_access',
+    ];
+
+    const params = new URLSearchParams({
+      client_id: MICROSOFT_CLIENT_ID,
+      response_type: 'code',
+      redirect_uri: MICROSOFT_REDIRECT_URI,
+      response_mode: 'query',
+      scope: scopes.join(' '),
+      state: 'microsoft-oauth-state', // In production, use a random state value
+    });
+
+    const authUrl = `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?${params.toString()}`;
+
+    res.json({ authUrl });
+  } catch (error) {
+    console.error('Microsoft OAuth URL generation error:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Failed to generate Microsoft OAuth URL',
+    });
+  }
+});
+
+// Handle Microsoft OAuth callback - exchange code for tokens
+app.post('/api/auth/microsoft/callback', async (req, res) => {
+  try {
+    const { code, userId: providedUserId } = req.body;
+
+    if (!code) {
+      return res.status(400).json({ 
+        success: false, 
+        error: 'Authorization code is required' 
+      });
+    }
+
+    if (!MICROSOFT_CLIENT_ID || !MICROSOFT_CLIENT_SECRET) {
+      return res.status(500).json({
+        success: false,
+        error: 'Microsoft OAuth is not configured. Please set MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in environment variables.',
+      });
+    }
+
+    // Exchange authorization code for tokens
+    const tokenUrl = 'https://login.microsoftonline.com/common/oauth2/v2.0/token';
+    const params = new URLSearchParams({
+      client_id: MICROSOFT_CLIENT_ID,
+      client_secret: MICROSOFT_CLIENT_SECRET,
+      code: code,
+      grant_type: 'authorization_code',
+      redirect_uri: MICROSOFT_REDIRECT_URI,
+      scope: 'https://graph.microsoft.com/Calendars.ReadWrite https://graph.microsoft.com/User.Read offline_access',
+    });
+
+    // Add timeout and retry logic for token exchange
+    // Add timeout for token exchange to prevent hanging
+    const tokenController = new AbortController();
+    const tokenTimeoutId = setTimeout(() => tokenController.abort(), 30000); // 30 second timeout
+    
+    let tokenResponse;
+    try {
+      tokenResponse = await fetch(tokenUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: params.toString(),
+        signal: tokenController.signal,
+      });
+    } finally {
+      clearTimeout(tokenTimeoutId);
+    }
+
+    if (!tokenResponse.ok) {
+      const errorText = await tokenResponse.text();
+      console.error('Microsoft token exchange error:', errorText);
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to exchange authorization code for tokens',
+      });
+    }
+
+    const tokens = await tokenResponse.json();
+
+    // Convert Microsoft token format to standard format
+    const standardTokens = {
+      access_token: tokens.access_token,
+      refresh_token: tokens.refresh_token,
+      expires_in: tokens.expires_in,
+      token_type: tokens.token_type || 'Bearer',
+      scope: tokens.scope,
+      expiry_date: tokens.expires_in ? Date.now() + (tokens.expires_in * 1000) : null,
+    };
+
+    // Get user info from Microsoft Graph
+    // Add timeout to prevent hanging
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout
+    
+    let userInfoResponse;
+    try {
+      userInfoResponse = await fetch('https://graph.microsoft.com/v1.0/me', {
+        headers: {
+          'Authorization': `Bearer ${tokens.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
+
+    if (!userInfoResponse.ok) {
+      const errorText = await userInfoResponse.text();
+      console.error('Microsoft user info error:', errorText);
+      return res.status(500).json({
+        success: false,
+        error: 'Failed to get user information from Microsoft',
+      });
+    }
+
+    const userInfo = await userInfoResponse.json();
+
+    // Find or create user in database
+    let user;
+    if (providedUserId) {
+      // If userId is provided, find existing user
+      user = await User.findByPk(providedUserId);
+      if (!user) {
+        return res.status(404).json({
+          success: false,
+          error: 'User not found',
+        });
+      }
+      // Update user info if needed
+      user.email = userInfo.mail || userInfo.userPrincipalName;
+      user.name = userInfo.displayName;
+      user.picture = userInfo.photo || null;
+      await user.save();
+    } else {
+      // Find user by email or create new one
+      user = await User.findOne({
+        where: {
+          email: userInfo.mail || userInfo.userPrincipalName,
+        },
+      });
+
+      if (!user) {
+        // Create new user
+        user = await User.create({
+          email: userInfo.mail || userInfo.userPrincipalName,
+          name: userInfo.displayName,
+          picture: userInfo.photo || null,
+        });
+      } else {
+        // Update existing user
+        user.name = userInfo.displayName;
+        user.picture = userInfo.photo || null;
+        await user.save();
+      }
+    }
+
+    // Store tokens in database using TokenManager
+    console.log(`💾 Storing tokens for user: ${user.id} (type: ${typeof user.id}, raw: ${user.id})`);
+    await TokenManager.storeTokens(user.id, 'outlook', standardTokens);
+    console.log(`✅ Tokens stored successfully for user: ${user.id}`);
+
+    res.json({
+      success: true,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        picture: user.picture,
+      },
+      message: 'Successfully authenticated with Microsoft',
+    });
+  } catch (error) {
+    console.error('Microsoft OAuth callback error:', error);
+    
+    // Handle specific timeout errors
+    if (error.name === 'AbortError' || error.code === 'UND_ERR_CONNECT_TIMEOUT' || error.message?.includes('timeout')) {
+      return res.status(504).json({
+        success: false,
+        error: 'Connection timeout. Please check your internet connection and try again. If the problem persists, Microsoft services may be temporarily unavailable.',
+      });
+    }
+    
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Failed to authenticate with Microsoft',
     });
   }
 });
