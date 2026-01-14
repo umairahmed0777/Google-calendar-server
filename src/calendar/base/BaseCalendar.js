@@ -11,6 +11,36 @@ export default class BaseCalendar {
   }
 
   /**
+   * Get provider capabilities
+   * @returns {Object} - Capability flags
+   * @static
+   */
+  static getCapabilities() {
+    return {
+      recurrence: {
+        read: false,  // Override in subclasses
+        write: false, // Override in subclasses
+      },
+    };
+  }
+
+  /**
+   * Check if provider supports recurrence read
+   * @returns {boolean}
+   */
+  supportsRecurrenceRead() {
+    return this.constructor.getCapabilities().recurrence.read;
+  }
+
+  /**
+   * Check if provider supports recurrence write
+   * @returns {boolean}
+   */
+  supportsRecurrenceWrite() {
+    return this.constructor.getCapabilities().recurrence.write;
+  }
+
+  /**
    * Create a new calendar event
    * @param {Object} eventData - Event data
    * @param {string} eventData.title - Event title (required)
@@ -44,6 +74,7 @@ export default class BaseCalendar {
 
   /**
    * Delete a calendar event
+   * For recurring events, always deletes the entire series
    * @param {string} eventId - Event ID
    * @returns {Promise<boolean>} - True if deletion was successful
    * @throws {CalendarError} - If event deletion fails
@@ -150,6 +181,9 @@ export default class BaseCalendar {
       end: eventData.end ? new Date(eventData.end) : null,
       location: eventData.location?.trim() || '',
       attendees: Array.isArray(eventData.attendees) ? eventData.attendees : [],
+      // Recurrence is preserved as-is (should already be in unified format from provider conversion)
+      // If provided, it will be converted to Recurrence instance in BaseEvent constructor
+      recurrence: eventData.recurrence || null,
     };
   }
 }

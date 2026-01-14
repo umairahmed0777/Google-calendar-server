@@ -1,4 +1,5 @@
 import { CalendarValidationError } from "../errors.js";
+import Recurrence from "./Recurrence.js";
 
 export default class BaseEvent {
   /**
@@ -26,7 +27,19 @@ export default class BaseEvent {
         )
       : [];
     this.allDay = eventData.allDay || false;
-    this.recurrence = eventData.recurrence || null;
+    
+    // Convert recurrence to Recurrence instance if provided
+    // Accepts both Recurrence instance and plain object
+    if (eventData.recurrence) {
+      if (eventData.recurrence instanceof Recurrence) {
+        this.recurrence = eventData.recurrence;
+      } else {
+        this.recurrence = Recurrence.fromRaw(eventData.recurrence);
+      }
+    } else {
+      this.recurrence = null;
+    }
+    
     this.reminders = eventData.reminders || null;
     this.color = eventData.color || null;
     this.timeZone = eventData.timeZone || null;
@@ -101,7 +114,7 @@ export default class BaseEvent {
       end: this.end ? this.end.toISOString() : null,
       attendees: this.attendees,
       allDay: this.allDay,
-      recurrence: this.recurrence,
+      recurrence: this.recurrence ? (this.recurrence instanceof Recurrence ? this.recurrence.toJSON() : this.recurrence) : null,
       reminders: this.reminders,
       color: this.color,
       timeZone: this.timeZone,
